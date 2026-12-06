@@ -23,6 +23,9 @@
         .auth-card button { width: 100%; padding: 14px; background: var(--brand); color: #fff; border: 0; border-radius: 8px; font-size: 16px; font-weight: 600; cursor: pointer; }
         .auth-card button:hover { background: #1d4ed8; }
         .error-msg { color: #dc2626; font-size: 13px; margin-top: 15px; display: none; }
+        .auth-card label { display: block; text-align: left; font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 6px; }
+        .auth-card button:disabled { background: #94a3b8; cursor: wait; }
+        .aviso { font-size: 12px; color: var(--muted); margin-top: 14px; }
 
         /* Tarjeta de Lista de Boletas */
         .list-card { background: var(--panel); padding: 20px; border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,.05); display: none; }
@@ -63,159 +66,177 @@
 <body>
 
 <div class="container">
-    <!-- Sección 1: Validación DNI (para QR o búsqueda general) -->
+    <!-- Validación del comprador -->
     <div id="authSection" class="auth-card">
         <img src="imagenes/logo.png" alt="Logo" class="main-logo">
-        <h1>Consulta tus Boletas</h1>
-        <p>Ingresa tu DNI para ver tus compras.</p>
-        <input type="text" id="inputDni" placeholder="Ej. 12345678" maxlength="8" inputmode="numeric" oninput="this.value = this.value.replace(/\D/g,'')" onkeydown="if(event.key==='Enter') validarDni()" />
-        <button onclick="validarDni()">Consultar</button>
-        <div id="errorMsg" class="error-msg">El DNI no coincide con ninguna compra.</div>
+        <h1 id="authTitulo">Consulta tus Boletas</h1>
+        <p id="authTexto">Ingresa tu DNI y los 4 últimos dígitos de tu celular.</p>
+        <label for="inputDni">DNI</label>
+        <input type="text" id="inputDni" placeholder="12345678" maxlength="8" inputmode="numeric" autocomplete="off" />
+        <label for="inputCel">Últimos 4 dígitos del celular</label>
+        <input type="password" id="inputCel" placeholder="••••" maxlength="4" inputmode="numeric" autocomplete="off" />
+        <button id="btnConsultar" onclick="validar()">Consultar</button>
+        <div id="errorMsg" class="error-msg"></div>
+        <div class="aviso">Por seguridad, después de 5 intentos fallidos la consulta se bloquea 15 minutos.</div>
     </div>
 
-    <!-- Sección 2: Lista de Boletas (Si tiene varias) -->
+    <!-- Lista de compras -->
     <div id="listSection" class="list-card">
         <h2>Tus Compras</h2>
         <div id="listaCompras"></div>
-        <button class="btn-volver" onclick="volverAlInicio()">← Buscar otro DNI</button>
+        <button class="btn-volver" onclick="volverAlInicio()">← Salir</button>
     </div>
 
-    <!-- Sección 3: Boleta Individual -->
+    <!-- Boleta individual -->
     <div id="boletaSection" class="boleta-card">
         <div id="boletaContent"></div>
-        <button class="btn-volver" onclick="volverAlInicio()">← Volver</button>
+        <button class="btn-volver" id="btnVolverLista" style="display:none" onclick="mostrarSeccion('listSection')">← Volver a mis compras</button>
+        <button class="btn-volver" onclick="volverAlInicio()">← Salir</button>
     </div>
 </div>
 
 <script>
     const SUPABASE_URL = 'https://dbewulhcbhgfwlchirjg.supabase.co';
     const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRiZXd1bGhjYmhnZndsY2hpcmpnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTIyNTg3MTEsImV4cCI6MjEwNzgzNDcxMX0.ia2nN9AST_wyq8JykP0xPBMoICXc0U33k72uAPBCy6U';
-    const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+    const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: false } });
+    const VENDEDOR = { nombre: 'Juan Carlos Condor Irigoin', celular: '988932324' };
+    const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
     const params = new URLSearchParams(window.location.search);
-    const ventaIdQR = params.get('id'); // Si viene del QR
-    const correlativoQR = params.get('corr') || 'Digital';
+    const ventaIdQR = UUID_RE.test(params.get('id') || '') ? params.get('id') : null;
 
-    const fmtMoney = (n) => 'S/ ' + Number(n || 0).toFixed(2);
-    const fmtDate = (d) => new Date(d).toLocaleDateString('es-PE', { year:'numeric', month:'short', day:'numeric' });
+    // Credenciales solo en memoria (se borran al cerrar o recargar)
+    let cred = null;
+    let compras = [];
 
-    // 1. Lógica principal al cargar
-    function volverAlInicio() {
-        // Redirige a la URL base de la página sin parámetros, arreglando el error 404
-        window.location.href = window.location.pathname; 
+    const esc = (s) => String(s ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+    const fmtMoney = (n, moneda) => (moneda === 'USD' ? '$ ' : 'S/ ') + Number(n || 0).toFixed(2);
+    const parseFecha = (d) => /^\d{4}-\d{2}-\d{2}$/.test(String(d)) ? new Date(d + 'T00:00:00') : new Date(d);
+    const fmtDate = (d) => d ? parseFecha(d).toLocaleDateString('es-PE', { year:'numeric', month:'short', day:'numeric' }) : '—';
+    const numeroBoleta = (n) => n ? `SV-${String(n).padStart(6,'0')}` : 'Digital';
+
+    const soloDigitos = (el, max) => el.addEventListener('input', () => { el.value = el.value.replace(/\D/g, '').slice(0, max); });
+    soloDigitos(document.getElementById('inputDni'), 8);
+    soloDigitos(document.getElementById('inputCel'), 4);
+    ['inputDni', 'inputCel'].forEach(id => document.getElementById(id).addEventListener('keydown', e => { if (e.key === 'Enter') validar(); }));
+
+    if (ventaIdQR) {
+        document.getElementById('authTitulo').textContent = 'Tu Boleta Digital';
+        document.getElementById('authTexto').textContent = 'Para ver esta boleta, confirma tu DNI y los 4 últimos dígitos de tu celular.';
     }
 
-    async function validarDni() {
-        const dni = document.getElementById('inputDni').value.trim();
+    function mostrarSeccion(id) {
+        ['authSection', 'listSection', 'boletaSection'].forEach(s => document.getElementById(s).style.display = (s === id) ? 'block' : 'none');
+    }
+
+    function mostrarError(msg) {
+        mostrarSeccion('authSection');
         const err = document.getElementById('errorMsg');
-        
-        if (dni.length !== 8) {
-            err.textContent = 'Por favor, ingresa un DNI válido de 8 dígitos.';
-            err.style.display = 'block';
-            return;
-        }
-
-        err.style.display = 'none';
-        document.getElementById('authSection').style.display = 'none';
-
-        // CASO A: Venimos de un QR (Buscar solo esa boleta)
-        if (ventaIdQR) {
-            const { data, error } = await sb.rpc('consultar_boleta_por_dni', { p_venta_id: ventaIdQR, p_dni: dni });
-            
-            if (error || !data || data.length === 0) {
-                document.getElementById('authSection').style.display = 'block';
-                err.textContent = 'El DNI no coincide con el comprador de esta boleta.';
-                err.style.display = 'block';
-                return;
-            }
-            mostrarBoleta(data[0], correlativoQR);
-        } 
-        // CASO B: Búsqueda general (Listar todas sus compras)
-        else {
-            const { data, error } = await sb.rpc('consultar_compras_por_dni', { p_dni: dni });
-            
-            if (error || !data || data.length === 0) {
-                document.getElementById('authSection').style.display = 'block';
-                err.textContent = 'No se encontraron compras registradas con este DNI.';
-                err.style.display = 'block';
-                return;
-            }
-
-            if (data.length === 1) {
-                // Si solo tiene 1, la mostramos directo
-                mostrarBoleta(data[0], 'Digital');
-            } else {
-                // Si tiene varias, mostramos la lista
-                mostrarLista(data);
-            }
-        }
+        err.textContent = msg;
+        err.style.display = 'block';
     }
 
-    // 2. Mostrar Lista de Compras
-    function mostrarLista(compras) {
-        document.getElementById('listSection').style.display = 'block';
-        document.getElementById('listaCompras').innerHTML = compras.map((c, index) => `
-            <div class="venta-item" onclick="verBoletaDeLista(${index})">
-                <div class="venta-info">
-                    <strong>${c.producto_nombre}</strong>
-                    <span>${fmtDate(c.fecha_venta)}</span>
-                </div>
-                <div class="venta-precio">${fmtMoney(c.precio_venta)}</div>
-            </div>
-        `).join('');
-
-        // Guardamos temporalmente los datos para no volver a consultar
-        window._comprasActuales = compras;
+    function volverAlInicio() {
+        cred = null; compras = [];
+        window.location.href = window.location.pathname;
     }
 
-    function verBoletaDeLista(index) {
-        const compra = window._comprasActuales[index];
-        document.getElementById('listSection').style.display = 'none';
-        
-        // Para mostrar los detalles completos (licencia, etc.), volvemos a consultar la boleta específica
-        // Como ya validamos el DNI antes, pasamos el DNI del input
+    function textoError(error) {
+        const m = error?.message || '';
+        if (/Demasiados intentos/i.test(m)) return 'Demasiados intentos fallidos. Vuelve a intentarlo en 15 minutos.';
+        if (/Datos inválidos/i.test(m)) return 'Revisa el DNI (8 dígitos) y los 4 dígitos del celular.';
+        return 'No se pudo consultar. Inténtalo nuevamente.';
+    }
+
+    async function validar() {
         const dni = document.getElementById('inputDni').value.trim();
-        
-        sb.rpc('consultar_boleta_por_dni', { p_venta_id: compra.id, p_dni: dni }).then(({data, error}) => {
-            if (!error && data.length > 0) {
-                mostrarBoleta(data[0], 'Digital');
+        const cel = document.getElementById('inputCel').value.trim();
+        const btn = document.getElementById('btnConsultar');
+        document.getElementById('errorMsg').style.display = 'none';
+
+        if (dni.length !== 8) return mostrarError('Ingresa un DNI válido de 8 dígitos.');
+        if (cel.length !== 4) return mostrarError('Ingresa los 4 últimos dígitos de tu celular.');
+
+        btn.disabled = true; btn.textContent = 'Consultando...';
+        try {
+            if (ventaIdQR) {
+                const { data, error } = await sb.rpc('consultar_boleta_segura', { p_venta_id: ventaIdQR, p_dni: dni, p_celular4: cel });
+                if (error) return mostrarError(textoError(error));
+                if (!data || !data.length) return mostrarError('Los datos no coinciden con el comprador de esta boleta.');
+                cred = { dni, cel };
+                document.getElementById('btnVolverLista').style.display = 'none';
+                return mostrarBoleta(data[0]);
             }
-        });
+
+            const { data, error } = await sb.rpc('consultar_compras_segura', { p_dni: dni, p_celular4: cel });
+            if (error) return mostrarError(textoError(error));
+            if (!data || !data.length) return mostrarError('No encontramos compras con esos datos.');
+            cred = { dni, cel };
+            compras = data;
+            if (data.length === 1) return verBoleta(0, false);
+            mostrarLista();
+        } finally {
+            btn.disabled = false; btn.textContent = 'Consultar';
+            document.getElementById('inputCel').value = '';
+        }
     }
 
-    // 3. Mostrar Boleta Individual (Render)
-    function mostrarBoleta(v, correlativo) {
-        document.getElementById('boletaSection').style.display = 'block';
-        
-        const lineas = [];
-        if (v.cliente_dni) lineas.push(`<div class="boleta-row"><span class="k">DNI:</span><span class="v">${v.cliente_dni}</span></div>`);
-        lineas.push(`<div class="boleta-row"><span class="k">Cliente:</span><span class="v">${v.cliente_nombre}</span></div>`);
-        lineas.push(`<div class="boleta-row"><span class="k">Producto:</span><span class="v">${v.producto_nombre}</span></div>`);
-        lineas.push(`<div class="boleta-row"><span class="k">Versión:</span><span class="v">${v.producto_version || '—'}</span></div>`);
-        
-        const tipoLabel = v.incluye_servicio ? 'Licencia e Instalación' : v.tipo_licencia;
-        lineas.push(`<div class="boleta-row"><span class="k">Tipo:</span><span class="v">${tipoLabel}</span></div>`);
+    function mostrarLista() {
+        mostrarSeccion('listSection');
+        const lista = document.getElementById('listaCompras');
+        lista.innerHTML = compras.map((c, i) => `
+            <div class="venta-item" data-i="${i}">
+                <div class="venta-info">
+                    <strong>${esc(c.producto_nombre)}</strong>
+                    <span>${esc(numeroBoleta(c.numero))} · ${esc(fmtDate(c.fecha_venta))}</span>
+                </div>
+                <div class="venta-precio">${esc(fmtMoney(c.precio_venta, c.moneda))}</div>
+            </div>`).join('');
+        lista.querySelectorAll('.venta-item').forEach(el => el.addEventListener('click', () => verBoleta(Number(el.dataset.i), true)));
+    }
 
-        if (v.licencia_clave) lineas.push(`<div class="boleta-row"><span class="k">Licencia:</span><span class="v">${v.licencia_clave}</span></div>`);
-        if (v.licencia_correo) lineas.push(`<div class="boleta-row"><span class="k">Correo Lic.:</span><span class="v">${v.licencia_correo}</span></div>`);
+    async function verBoleta(i, desdeLista) {
+        const compra = compras[i];
+        if (!compra || !cred) return volverAlInicio();
+        const { data, error } = await sb.rpc('consultar_boleta_segura', { p_venta_id: compra.id, p_dni: cred.dni, p_celular4: cred.cel });
+        if (error) return mostrarError(textoError(error));
+        if (!data || !data.length) return mostrarError('No se pudo cargar la boleta.');
+        document.getElementById('btnVolverLista').style.display = desdeLista ? 'block' : 'none';
+        mostrarBoleta(data[0]);
+    }
+
+    function fila(k, v) {
+        return `<div class="boleta-row"><span class="k">${esc(k)}</span><span class="v">${esc(v)}</span></div>`;
+    }
+
+    function mostrarBoleta(v) {
+        mostrarSeccion('boletaSection');
+        const lineas = [];
+        if (v.cliente_dni) lineas.push(fila('DNI:', v.cliente_dni));
+        lineas.push(fila('Cliente:', v.cliente_nombre || '—'));
+        lineas.push(fila('Producto:', v.producto_nombre || '—'));
+        lineas.push(fila('Versión:', v.producto_version || '—'));
+        lineas.push(fila('Tipo:', v.incluye_servicio ? 'Licencia e Instalación' : (v.tipo_licencia || '—')));
+        if (v.licencia_clave) lineas.push(fila('Licencia:', v.licencia_clave));
+        if (v.licencia_correo) lineas.push(fila('Correo Lic.:', v.licencia_correo));
+        if (v.fecha_caducidad) lineas.push(fila('Caduca:', fmtDate(v.fecha_caducidad)));
 
         document.getElementById('boletaContent').innerHTML = `
             <div class="boleta-head">
                 <img src="imagenes/logo_boleta.png" alt="Logo" class="boleta-logo">
                 <h2>Silicon Ventas</h2>
                 <p>Servicios informáticos y licencias de software</p>
-                <p class="boleta-num">Boleta N° ${correlativo}</p>
-                <p>Fecha: ${fmtDate(v.fecha_venta)}</p>
+                <p class="boleta-num">Boleta N° ${esc(numeroBoleta(v.numero))}</p>
+                <p>Fecha: ${esc(fmtDate(v.fecha_venta))}</p>
             </div>
             ${lineas.join('')}
-            <div class="boleta-total"><span>TOTAL</span><span>${fmtMoney(v.precio_venta)}</span></div>
+            <div class="boleta-total"><span>TOTAL</span><span>${esc(fmtMoney(v.precio_venta, v.moneda))}</span></div>
             <div class="boleta-foot">
                 <p>Gracias por su compra</p>
                 <p>Documento virtual — no válido como comprobante fiscal</p>
-                <div class="vendedor">Vendedor: Juan Carlos Condor Irigoin</div>
-                <div class="vendedor">Celular: 988932324</div>
-            </div>
-        `;
+                <div class="vendedor">Vendedor: ${esc(VENDEDOR.nombre)}</div>
+                <div class="vendedor">Celular: ${esc(VENDEDOR.celular)}</div>
+            </div>`;
     }
 </script>
 </body>
