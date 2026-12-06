@@ -175,8 +175,8 @@
     <img src="imagenes/logo.png" alt="Silicon Ventas" class="logo" />
     <h1>Silicon Ventas</h1>
     <p class="sub">Acceso restringido</p>
-    <label>Email</label><input id="loginEmail" type="email" placeholder="tu@correo.com" />
-    <label>Contraseña</label><input id="loginPass" type="password" placeholder="••••••••" onkeydown="if(event.key==='Enter') doLogin()" />
+    <label>Usuario</label><input id="loginUser" type="text" placeholder="tu usuario" autocomplete="username" autocapitalize="off" spellcheck="false" />
+    <label>Contraseña</label><input id="loginPass" type="password" placeholder="••••••••" autocomplete="current-password" onkeydown="if(event.key==='Enter') doLogin()" />
     <button class="btn-login" onclick="doLogin()">Entrar</button>
     <div id="loginErr"></div>
   </div>
@@ -196,6 +196,7 @@
     <div class="user-box">
       <div id="userName" style="color:#fff;font-weight:600;margin-bottom:4px;"></div>
       <div id="userEmailSb" style="color:#94a3b8"></div>
+      <button onclick="openPasswordModal()">Cambiar contraseña</button>
       <button onclick="doLogout()">Cerrar sesión</button>
     </div>
   </aside>
@@ -299,7 +300,7 @@
       <div class="card">
         <div class="card-head"><h2>Historial</h2><button class="btn" onclick="openVentaModal()">+ Nueva venta</button></div>
         <div class="filters">
-          <input type="text" id="filtroBusquedaVentas" oninput="renderVentas()" placeholder="🔍 Buscar por cliente, DNI o producto..." style="flex:1; min-width:200px" />
+          <input type="text" id="filtroBusquedaVentas" oninput="renderVentas()" placeholder="🔍 Buscar por N° de boleta, cliente, DNI o producto..." style="flex:1; min-width:200px" />
           <select id="filtroTipo" onchange="renderVentas()"><option value="">Todos los tipos</option><option value="Perpetua">Perpetua</option><option value="Suscripción">Suscripción</option><option value="Anual">Anual</option><option value="Gratuita">Gratuita</option></select>
           <select id="filtroEstado" onchange="renderVentas()"><option value="">Todos los estados</option><option value="Activa">Activas</option><option value="Devuelta">Devueltas</option></select>
         </div>
@@ -501,6 +502,20 @@
   </div>
 </div>
 
+<div class="modal-bg" id="modalPassword">
+  <div class="modal" style="max-width:420px">
+    <div class="modal-head"><h3>🔒 Cambiar contraseña</h3><button onclick="closeModal('modalPassword')">×</button></div>
+    <div class="modal-body">
+      <div class="form-grid">
+        <div class="full"><label>Contraseña actual</label><input id="passActual" type="password" autocomplete="current-password" /></div>
+        <div class="full"><label>Nueva contraseña</label><input id="passNueva" type="password" autocomplete="new-password" /><div class="hint">Mínimo 10 caracteres. Se cerrarán tus otras sesiones abiertas.</div></div>
+        <div class="full"><label>Repite la nueva contraseña</label><input id="passNueva2" type="password" autocomplete="new-password" /></div>
+      </div>
+    </div>
+    <div class="modal-foot"><button class="btn secondary" onclick="closeModal('modalPassword')">Cancelar</button><button class="btn" onclick="cambiarPassword()">Guardar</button></div>
+  </div>
+</div>
+
 <div id="toast"></div>
 
 <script>
@@ -509,9 +524,11 @@
 // ============================================================
 const SUPABASE_URL = 'https://dbewulhcbhgfwlchirjg.supabase.co';
 const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRiZXd1bGhjYmhnZndsY2hpcmpnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTIyNTg3MTEsImV4cCI6MjEwNzgzNDcxMX0.ia2nN9AST_wyq8JykP0xPBMoICXc0U33k72uAPBCy6U';
-const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
 const VENDEDOR = { nombre: 'Juan Carlos Condor Irigoin', celular: '988932324' };
+const BOLETA_URL = 'https://calin1357.github.io/Silicon-Ventas/boleta.html';
 const INACTIVIDAD_MS = 60000;
+let sesionActiva = false;
 
 let state = { clientes: [], categorias: [], productos: [], ventas: [], licencias: [] };
 let devolucionVentaId = null;
@@ -523,14 +540,25 @@ let inactividadTimer;
 // UTILIDADES GENERALES
 // ============================================================
 function esc(s) { return String(s ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m])); }
-function fmtDate(d) { if (!d) return '—'; return new Date(d).toLocaleDateString('es-PE', { year:'numeric', month:'short', day:'numeric' }); }
+function parseFecha(d) { return /^\d{4}-\d{2}-\d{2}$/.test(String(d)) ? new Date(d + 'T00:00:00') : new Date(d); }
+function fmtDate(d) { if (!d) return '—'; return parseFecha(d).toLocaleDateString('es-PE', { year:'numeric', month:'short', day:'numeric' }); }
 function fmtMoney(n) { return 'S/ ' + Number(n || 0).toFixed(2); }
 function toast(msg, type='ok') { const el = document.createElement('div'); el.className = 'toast-item ' + type; el.textContent = msg; document.getElementById('toast').appendChild(el); setTimeout(() => el.remove(), 3500); }
 function openModal(id) { document.getElementById(id).classList.add('show'); }
 function closeModal(id) { document.getElementById(id).classList.remove('show'); }
-function daysUntil(dateStr) { if (!dateStr) return null; return Math.ceil((new Date(dateStr) - new Date()) / 86400000); }
+function daysUntil(dateStr) { if (!dateStr) return null; const hoy = new Date(); hoy.setHours(0,0,0,0); return Math.round((parseFecha(dateStr) - hoy) / 86400000); }
 function setOptions(select, items, valueKey, labelFn, placeholder) { const cur = select.value; select.innerHTML = placeholder ? `<option value="">${placeholder}</option>` : ''; items.forEach(it => { const opt = document.createElement('option'); opt.value = it[valueKey]; opt.textContent = labelFn(it); select.appendChild(opt); }); if (cur) select.value = cur; }
-function nextCorrelativo() { const hoy = new Date(); const ymd = `${hoy.getFullYear()}${String(hoy.getMonth()+1).padStart(2,'0')}${String(hoy.getDate()).padStart(2,'0')}`; const key = 'sv_correlativo_' + ymd; const n = (parseInt(localStorage.getItem(key) || '0', 10) + 1); localStorage.setItem(key, String(n)); return `SV-${ymd}-${String(n).padStart(4,'0')}`; }
+function numeroBoleta(v) { return v?.numero ? `SV-${String(v.numero).padStart(6,'0')}` : 'SV-SIN-NÚMERO'; }
+function safeUrl(u) { try { const x = new URL(String(u || '')); return (x.protocol === 'https:' || x.protocol === 'http:') ? x.href : null; } catch { return null; } }
+function errMsg(error) {
+  if (!error) return '';
+  if (error.code === '23503') return 'No se puede: tiene registros relacionados (ventas o licencias).';
+  if (error.code === '23505') return 'Ese valor ya está registrado.';
+  if (error.code === '23514') return 'Algún dato no tiene el formato correcto.';
+  if (error.code === '28000') return 'Tu sesión expiró. Vuelve a iniciar sesión.';
+  if (error.code === '42501' || /permission denied/i.test(error.message || '')) return 'No tienes permiso para esta acción.';
+  return error.message || 'Error desconocido';
+}
 function categoriaNombreDe(productoId) { const p = state.productos.find(x => x.id === productoId); if (!p) return ''; const c = state.categorias.find(x => x.id === p.categoria_id); return c?.nombre || ''; }
 function stockProducto(productoId) { return state.licencias.filter(l => l.estado === 'Disponible' && l.producto_id === productoId).length; }
 function requiereCaducidad(tipo) { return tipo === 'Suscripción' || tipo === 'Anual'; }
@@ -560,26 +588,100 @@ function hideAc(container) { document.getElementById(container).classList.remove
 // ============================================================
 // LÓGICA DE SESIÓN POR INACTIVIDAD
 // ============================================================
-function resetInactividad() { clearTimeout(inactividadTimer); if (localStorage.getItem('sv_user')) { inactividadTimer = setTimeout(() => { toast('Sesión cerrada por inactividad', 'error'); doLogout(); }, INACTIVIDAD_MS); } }
+function resetInactividad() { clearTimeout(inactividadTimer); if (sesionActiva) { inactividadTimer = setTimeout(() => { toast('Sesión cerrada por inactividad', 'error'); doLogout(); }, INACTIVIDAD_MS); } }
 ['mousemove', 'mousedown', 'keydown', 'scroll', 'touchstart'].forEach(evt => { document.addEventListener(evt, resetInactividad, true); });
 
 // ============================================================
 // AUTENTICACIÓN Y ARRANQUE
 // ============================================================
-async function doLogin() { const email = document.getElementById('loginEmail').value.trim(); const pass = document.getElementById('loginPass').value; const err = document.getElementById('loginErr'); err.innerHTML = ''; if (!email || !pass) { err.innerHTML = '<div class="err">Email y contraseña requeridos</div>'; return; } const { data, error } = await sb.rpc('login_usuario', { p_email: email, p_password: pass }); if (error) { err.innerHTML = '<div class="err">Error: ' + esc(error.message) + '</div>'; return; } if (!data || data.length === 0) { err.innerHTML = '<div class="err">Credenciales incorrectas</div>'; return; } localStorage.setItem('sv_user', JSON.stringify(data[0])); resetInactividad(); boot(); }
-function doLogout() { clearTimeout(inactividadTimer); localStorage.removeItem('sv_user'); location.reload(); }
+const TOKEN_KEY = 'sv_token';
+let cargaDatos = null;
+
+function mostrarLogin(msg) {
+  sesionActiva = false; clearTimeout(inactividadTimer);
+  document.getElementById('loginView').style.display = 'flex';
+  document.getElementById('appView').classList.remove('show');
+  document.getElementById('loginErr').innerHTML = msg ? `<div class="err">${esc(msg)}</div>` : '';
+}
+
+// Todas las operaciones del panel pasan por aquí (el token viaja en cada llamada)
+async function api(accion, datos = {}) {
+  const token = sessionStorage.getItem(TOKEN_KEY);
+  if (!token) { if (sesionActiva) mostrarLogin('Tu sesión terminó. Vuelve a ingresar.'); return { data: null, error: { code: '28000', message: 'Sin sesión' } }; }
+  if (accion !== 'datos') cargaDatos = null;
+  const { data, error } = await sb.rpc('admin_api', { p_token: token, p_accion: accion, p_datos: datos });
+  if (error && error.code === '28000') { sessionStorage.removeItem(TOKEN_KEY); mostrarLogin('Tu sesión expiró. Vuelve a ingresar.'); }
+  return { data, error };
+}
+
+// Una sola descarga de datos, compartida por los módulos que se recargan seguidos
+function obtenerDatos() {
+  if (!cargaDatos) cargaDatos = api('datos').then(r => { setTimeout(() => { cargaDatos = null; }, 400); return r; });
+  return cargaDatos;
+}
+async function obtener(clave) {
+  const { data, error } = await obtenerDatos();
+  if (error) { if (error.code !== '28000') toast(errMsg(error), 'error'); return null; }
+  return data?.[clave] || [];
+}
+
+async function doLogin() {
+  const usuario = document.getElementById('loginUser').value.trim();
+  const pass = document.getElementById('loginPass').value;
+  const err = document.getElementById('loginErr');
+  const btn = document.querySelector('.btn-login');
+  err.innerHTML = '';
+  if (!usuario || !pass) { err.innerHTML = '<div class="err">Usuario y contraseña requeridos</div>'; return; }
+  btn.disabled = true; btn.textContent = 'Verificando...';
+  try {
+    const { data, error } = await sb.rpc('login_admin', { p_usuario: usuario, p_password: pass });
+    if (error) { err.innerHTML = `<div class="err">${esc(/Demasiados/.test(error.message) ? error.message : 'No se pudo iniciar sesión. Inténtalo de nuevo.')}</div>`; return; }
+    if (!data || !data.length) { err.innerHTML = '<div class="err">Usuario o contraseña incorrectos</div>'; return; }
+    sessionStorage.setItem(TOKEN_KEY, data[0].token);
+    document.getElementById('loginPass').value = '';
+    await boot();
+  } finally {
+    btn.disabled = false; btn.textContent = 'Entrar';
+  }
+}
+
+async function doLogout() {
+  sesionActiva = false; clearTimeout(inactividadTimer);
+  if (sessionStorage.getItem(TOKEN_KEY)) await api('cerrar_sesion');
+  sessionStorage.removeItem(TOKEN_KEY);
+  location.reload();
+}
 
 async function boot() {
-  const raw = localStorage.getItem('sv_user');
-  if (!raw) { document.getElementById('loginView').style.display = 'flex'; document.getElementById('appView').classList.remove('show'); clearTimeout(inactividadTimer); return; }
-  const u = JSON.parse(raw);
+  localStorage.removeItem('sv_user'); // sesión del sistema antiguo
+  if (!sessionStorage.getItem(TOKEN_KEY)) return mostrarLogin();
+  sesionActiva = true;
+  const { data, error } = await obtenerDatos();
+  if (error) { sessionStorage.removeItem(TOKEN_KEY); return mostrarLogin(error.code === '28000' ? 'Tu sesión expiró. Vuelve a ingresar.' : errMsg(error)); }
   document.getElementById('loginView').style.display = 'none';
   document.getElementById('appView').classList.add('show');
-  document.getElementById('userName').textContent = u.nombre;
-  document.getElementById('userEmailSb').textContent = u.email;
+  document.getElementById('userName').textContent = data.usuario?.nombre || '';
+  document.getElementById('userEmailSb').textContent = '@' + (data.usuario?.usuario || '');
   resetInactividad();
   await loadAll();
   switchView('dashboard');
+}
+
+function openPasswordModal() {
+  ['passActual', 'passNueva', 'passNueva2'].forEach(id => document.getElementById(id).value = '');
+  openModal('modalPassword');
+}
+async function cambiarPassword() {
+  const actual = document.getElementById('passActual').value;
+  const nueva = document.getElementById('passNueva').value;
+  const nueva2 = document.getElementById('passNueva2').value;
+  if (!actual || !nueva) return toast('Completa todos los campos', 'error');
+  if (nueva.length < 10) return toast('La nueva contraseña debe tener al menos 10 caracteres', 'error');
+  if (nueva !== nueva2) return toast('Las contraseñas nuevas no coinciden', 'error');
+  const { error } = await api('cambiar_password', { actual, nueva });
+  if (error) return toast(errMsg(error), 'error');
+  toast('Contraseña actualizada');
+  closeModal('modalPassword');
 }
 
 async function loadAll() {
@@ -664,36 +766,36 @@ function limpiarReporte() {
 // ============================================================
 // CLIENTES
 // ============================================================
-async function loadClientes() { const { data, error } = await sb.from('clientes').select('*').order('fecha_registro', { ascending: false }); if (error) return toast('Error clientes: ' + error.message, 'error'); state.clientes = data; document.getElementById('clientesTbody').innerHTML = data.map(c => `<tr><td>${esc(c.nombre)}</td><td style="font-family:monospace">${esc(c.dni || '—')}</td><td style="font-family:monospace">${esc(c.celular || '—')}</td><td>${esc(c.correo || '—')}</td><td>${fmtDate(c.fecha_registro)}</td><td class="actions"><button class="btn small secondary" onclick="openClienteModal('${c.id}')">Editar</button><button class="btn small ghost" onclick="venderACliente('${c.id}')">Vender</button><button class="btn small danger" onclick="deleteCliente('${c.id}')">Eliminar</button></td></tr>`).join('') || '<tr><td colspan="6" class="empty">Sin clientes</td></tr>'; }
+async function loadClientes() { const data = await obtener('clientes'); if (!data) return; state.clientes = data; document.getElementById('clientesTbody').innerHTML = data.map(c => `<tr><td>${esc(c.nombre)}</td><td style="font-family:monospace">${esc(c.dni || '—')}</td><td style="font-family:monospace">${esc(c.celular || '—')}</td><td>${esc(c.correo || '—')}</td><td>${fmtDate(c.fecha_registro)}</td><td class="actions"><button class="btn small secondary" onclick="openClienteModal('${c.id}')">Editar</button><button class="btn small ghost" onclick="venderACliente('${c.id}')">Vender</button><button class="btn small danger" onclick="deleteCliente('${c.id}')">Eliminar</button></td></tr>`).join('') || '<tr><td colspan="6" class="empty">Sin clientes</td></tr>'; }
 function openClienteModal(id=null) { document.getElementById('modalClienteTitle').textContent = id ? 'Editar cliente' : 'Nuevo cliente'; document.getElementById('clienteId').value = id || ''; if (id) { const c = state.clientes.find(x => x.id === id); document.getElementById('clienteNombre').value = c?.nombre || ''; document.getElementById('clienteDni').value = c?.dni || ''; document.getElementById('clienteCelular').value = c?.celular || ''; document.getElementById('clienteCorreo').value = c?.correo || ''; } else { document.getElementById('clienteNombre').value = ''; document.getElementById('clienteDni').value = ''; document.getElementById('clienteCelular').value = ''; document.getElementById('clienteCorreo').value = ''; } openModal('modalCliente'); }
-async function saveCliente() { const id = document.getElementById('clienteId').value; const dni = document.getElementById('clienteDni').value.trim(); const celular = document.getElementById('clienteCelular').value.trim(); if (dni.length !== 8) return toast('El DNI debe tener exactamente 8 dígitos', 'error'); if (celular.length !== 9) return toast('El celular debe tener exactamente 9 dígitos', 'error'); const payload = { nombre: document.getElementById('clienteNombre').value.trim(), dni, celular, correo: document.getElementById('clienteCorreo').value.trim() || null }; if (!payload.nombre) return toast('El nombre es obligatorio', 'error'); let error; if (id) ({ error } = await sb.from('clientes').update(payload).eq('id', id)); else ({ error } = await sb.from('clientes').insert(payload)); if (error) { if (error.code === '23505') { if (/dni/i.test(error.message)) return toast('El DNI ya está registrado', 'error'); if (/celular/i.test(error.message)) return toast('El celular ya está registrado', 'error'); return toast('Valor duplicado: ' + error.message, 'error'); } return toast(error.message, 'error'); } toast(id ? 'Cliente actualizado' : 'Cliente creado'); closeModal('modalCliente'); await loadClientes(); renderDashboard(); }
-async function deleteCliente(id) { if (!confirm('¿Eliminar este cliente?')) return; const { error } = await sb.from('clientes').delete().eq('id', id); if (error) return toast('No se puede eliminar (tiene ventas): ' + error.message, 'error'); toast('Cliente eliminado'); await loadClientes(); renderDashboard(); }
+async function saveCliente() { const id = document.getElementById('clienteId').value; const dni = document.getElementById('clienteDni').value.trim(); const celular = document.getElementById('clienteCelular').value.trim(); if (dni.length !== 8) return toast('El DNI debe tener exactamente 8 dígitos', 'error'); if (celular.length !== 9) return toast('El celular debe tener exactamente 9 dígitos', 'error'); const payload = { nombre: document.getElementById('clienteNombre').value.trim(), dni, celular, correo: document.getElementById('clienteCorreo').value.trim() || null }; if (!payload.nombre) return toast('El nombre es obligatorio', 'error'); let error; ({ error } = await api('guardar_cliente', { id: id || null, ...payload })); if (error) { if (error.code === '23505') { if (/dni/i.test(error.message)) return toast('El DNI ya está registrado', 'error'); if (/celular/i.test(error.message)) return toast('El celular ya está registrado', 'error'); return toast('Valor duplicado: ' + errMsg(error), 'error'); } return toast(errMsg(error), 'error'); } toast(id ? 'Cliente actualizado' : 'Cliente creado'); closeModal('modalCliente'); await loadClientes(); renderDashboard(); }
+async function deleteCliente(id) { if (!confirm('¿Eliminar este cliente?')) return; const { error } = await api('eliminar_cliente', { id }); if (error) return toast(errMsg(error), 'error'); toast('Cliente eliminado'); await loadClientes(); renderDashboard(); }
 function venderACliente(clienteId) { openVentaModal(); const c = state.clientes.find(x => x.id === clienteId); if (c) { document.getElementById('ventaClienteId').value = c.id; document.getElementById('buscarCliente').value = `${c.nombre}`; document.getElementById('clienteSeleccionadoHint').innerHTML = `✅ ${esc(c.nombre)} — DNI ${esc(c.dni)} — Cel ${esc(c.celular)}`; } }
 
 // ============================================================
 // CATEGORÍAS Y PRODUCTOS
 // ============================================================
-async function loadCategorias() { const { data, error } = await sb.from('categorias').select('*').order('nombre'); if (error) return toast('Error categorías: ' + error.message, 'error'); state.categorias = data; const counts = {}; state.productos.forEach(p => { if (p.categoria_id) counts[p.categoria_id] = (counts[p.categoria_id]||0) + 1; }); document.getElementById('categoriasTbody').innerHTML = data.map(c => `<tr><td>${esc(c.nombre)}</td><td>${esc(c.descripcion || '—')}</td><td>${counts[c.id] || 0}</td><td><span class="badge ${c.activo?'green':'gray'}">${c.activo?'Activa':'Inactiva'}</span></td><td class="actions"><button class="btn small secondary" onclick="openCategoriaModal('${c.id}')">Editar</button><button class="btn small danger" onclick="deleteCategoria('${c.id}')">Eliminar</button></td></tr>`).join('') || '<tr><td colspan="5" class="empty">Sin categorías</td></tr>'; }
+async function loadCategorias() { const data = await obtener('categorias'); if (!data) return; state.categorias = data; const counts = {}; state.productos.forEach(p => { if (p.categoria_id) counts[p.categoria_id] = (counts[p.categoria_id]||0) + 1; }); document.getElementById('categoriasTbody').innerHTML = data.map(c => `<tr><td>${esc(c.nombre)}</td><td>${esc(c.descripcion || '—')}</td><td>${counts[c.id] || 0}</td><td><span class="badge ${c.activo?'green':'gray'}">${c.activo?'Activa':'Inactiva'}</span></td><td class="actions"><button class="btn small secondary" onclick="openCategoriaModal('${c.id}')">Editar</button><button class="btn small danger" onclick="deleteCategoria('${c.id}')">Eliminar</button></td></tr>`).join('') || '<tr><td colspan="5" class="empty">Sin categorías</td></tr>'; }
 function openCategoriaModal(id=null) { document.getElementById('modalCategoriaTitle').textContent = id ? 'Editar categoría' : 'Nueva categoría'; document.getElementById('categoriaId').value = id || ''; if (id) { const c = state.categorias.find(x => x.id === id); document.getElementById('categoriaNombre').value = c?.nombre || ''; document.getElementById('categoriaDescripcion').value = c?.descripcion || ''; document.getElementById('categoriaActivo').value = String(!!c?.activo); } else { document.getElementById('categoriaNombre').value = ''; document.getElementById('categoriaDescripcion').value = ''; document.getElementById('categoriaActivo').value = 'true'; } openModal('modalCategoria'); }
-async function saveCategoria() { const id = document.getElementById('categoriaId').value; const payload = { nombre: document.getElementById('categoriaNombre').value.trim(), descripcion: document.getElementById('categoriaDescripcion').value.trim() || null, activo: document.getElementById('categoriaActivo').value === 'true' }; if (!payload.nombre) return toast('El nombre es obligatorio', 'error'); let error; if (id) ({ error } = await sb.from('categorias').update(payload).eq('id', id)); else ({ error } = await sb.from('categorias').insert(payload)); if (error) return toast(error.message, 'error'); toast(id ? 'Categoría actualizada' : 'Categoría creada'); closeModal('modalCategoria'); await loadCategorias(); fillSelectsCategorias(); }
-async function deleteCategoria(id) { if (!confirm('¿Eliminar esta categoría? Los productos asociados no podrán existir sin categoría.')) return; const { error } = await sb.from('categorias').delete().eq('id', id); if (error) return toast('No se puede eliminar: ' + error.message, 'error'); toast('Categoría eliminada'); await loadCategorias(); await loadProductos(); }
+async function saveCategoria() { const id = document.getElementById('categoriaId').value; const payload = { nombre: document.getElementById('categoriaNombre').value.trim(), descripcion: document.getElementById('categoriaDescripcion').value.trim() || null, activo: document.getElementById('categoriaActivo').value === 'true' }; if (!payload.nombre) return toast('El nombre es obligatorio', 'error'); let error; ({ error } = await api('guardar_categoria', { id: id || null, ...payload })); if (error) return toast(errMsg(error), 'error'); toast(id ? 'Categoría actualizada' : 'Categoría creada'); closeModal('modalCategoria'); await loadCategorias(); fillSelectsCategorias(); }
+async function deleteCategoria(id) { if (!confirm('¿Eliminar esta categoría? Los productos asociados no podrán existir sin categoría.')) return; const { error } = await api('eliminar_categoria', { id }); if (error) return toast(errMsg(error), 'error'); toast('Categoría eliminada'); await loadCategorias(); await loadProductos(); }
 
-async function loadProductos() { const { data, error } = await sb.from('productos').select('*, categorias(nombre)').order('nombre').order('version'); if (error) return toast('Error productos: ' + error.message, 'error'); state.productos = data; document.getElementById('productosTbody').innerHTML = data.map(p => { const stock = stockProducto(p.id); const stockBadge = stock > 0 ? `<span class="badge green">${stock}</span>` : `<span class="badge red">0</span>`; return `<tr><td>${esc(p.nombre)}</td><td><span class="ver" style="color:var(--muted);font-weight:600">Versión ${esc(p.version)}</span></td><td>${esc(p.categorias?.nombre || '—')}</td><td><span class="badge costo">${fmtMoney(p.costo_base)}</span></td><td style="font-weight:600">${fmtMoney(p.precio_base)}</td><td>${tipoBadge(p.tipo_licencia)}</td><td>${stockBadge}</td><td><span class="badge ${p.activo?'green':'gray'}">${p.activo?'Activo':'Inactivo'}</span></td><td class="actions"><button class="btn small secondary" onclick="openProductoModal('${p.id}')">Editar</button></td></tr>`; }).join('') || '<tr><td colspan="9" class="empty">Sin productos</td></tr>'; }
+async function loadProductos() { const data = await obtener('productos'); if (!data) return; state.productos = data; document.getElementById('productosTbody').innerHTML = data.map(p => { const stock = stockProducto(p.id); const stockBadge = stock > 0 ? `<span class="badge green">${stock}</span>` : `<span class="badge red">0</span>`; return `<tr><td>${esc(p.nombre)}</td><td><span class="ver" style="color:var(--muted);font-weight:600">Versión ${esc(p.version)}</span></td><td>${esc(p.categorias?.nombre || '—')}</td><td><span class="badge costo">${fmtMoney(p.costo_base)}</span></td><td style="font-weight:600">${fmtMoney(p.precio_base)}</td><td>${tipoBadge(p.tipo_licencia)}</td><td>${stockBadge}</td><td><span class="badge ${p.activo?'green':'gray'}">${p.activo?'Activo':'Inactivo'}</span></td><td class="actions"><button class="btn small secondary" onclick="openProductoModal('${p.id}')">Editar</button></td></tr>`; }).join('') || '<tr><td colspan="9" class="empty">Sin productos</td></tr>'; }
 function fillSelectsCategorias() { const cats = state.categorias.filter(c => c.activo); setOptions(document.getElementById('productoCategoriaId'), cats, 'id', c => c.nombre, '— Selecciona categoría —'); setOptions(document.getElementById('editLicProducto'), state.productos.filter(p => p.activo), 'id', p => `${p.nombre} — Versión ${p.version}`, '— Selecciona producto —'); setOptions(document.getElementById('nuevaLicProducto'), state.productos.filter(p => p.activo), 'id', p => `${p.nombre} — Versión ${p.version}`, '— Selecciona producto —'); }
 function onProductoTipoChange() { const tipo = document.getElementById('productoTipo').value; const precio = document.getElementById('productoPrecio'); const hint = document.getElementById('productoPrecioHint'); if (tipo === 'Gratuita') { precio.value = 0; hint.textContent = 'Producto gratuito: precio 0 por defecto (puedes cambiarlo si decides cobrar).'; hint.className = 'hint warn'; } else { hint.textContent = ''; hint.className = 'hint'; } }
 function openProductoModal(id=null) { document.getElementById('modalProductoTitle').textContent = id ? 'Editar producto' : 'Nuevo producto'; document.getElementById('productoId').value = id || ''; fillSelectsCategorias(); if (id) { const p = state.productos.find(x => x.id === id); document.getElementById('productoNombre').value = p?.nombre || ''; document.getElementById('productoVersion').value = p?.version || '1.0'; document.getElementById('productoCategoriaId').value = p?.categoria_id || ''; document.getElementById('productoCosto').value = p?.costo_base ?? 0; document.getElementById('productoPrecio').value = p?.precio_base ?? 0; document.getElementById('productoTipo').value = p?.tipo_licencia || 'Perpetua'; document.getElementById('productoActivo').value = String(!!p?.activo); } else { document.getElementById('productoNombre').value = ''; document.getElementById('productoVersion').value = '1.0'; document.getElementById('productoCategoriaId').value = ''; document.getElementById('productoCosto').value = 0; document.getElementById('productoPrecio').value = 0; document.getElementById('productoTipo').value = 'Perpetua'; document.getElementById('productoActivo').value = 'true'; } onProductoTipoChange(); openModal('modalProducto'); }
-async function saveProducto() { const id = document.getElementById('productoId').value; const tipo = document.getElementById('productoTipo').value; const payload = { nombre: document.getElementById('productoNombre').value.trim(), version: document.getElementById('productoVersion').value.trim() || '1.0', categoria_id: document.getElementById('productoCategoriaId').value || null, costo_base: Number(document.getElementById('productoCosto').value) || 0, precio_base: Number(document.getElementById('productoPrecio').value) || 0, moneda: 'PEN', tipo_licencia: tipo, activo: document.getElementById('productoActivo').value === 'true' }; if (!payload.nombre) return toast('El nombre es obligatorio', 'error'); if (!payload.version) return toast('La versión es obligatoria', 'error'); if (!payload.categoria_id) return toast('La categoría es obligatoria', 'error'); let error; if (id) ({ error } = await sb.from('productos').update(payload).eq('id', id)); else ({ error } = await sb.from('productos').insert(payload)); if (error) return toast(error.message, 'error'); toast(id ? 'Producto actualizado' : 'Producto creado'); closeModal('modalProducto'); await loadProductos(); fillSelectsCategorias(); }
+async function saveProducto() { const id = document.getElementById('productoId').value; const tipo = document.getElementById('productoTipo').value; const payload = { nombre: document.getElementById('productoNombre').value.trim(), version: document.getElementById('productoVersion').value.trim() || '1.0', categoria_id: document.getElementById('productoCategoriaId').value || null, costo_base: Number(document.getElementById('productoCosto').value) || 0, precio_base: Number(document.getElementById('productoPrecio').value) || 0, moneda: 'PEN', tipo_licencia: tipo, activo: document.getElementById('productoActivo').value === 'true' }; if (!payload.nombre) return toast('El nombre es obligatorio', 'error'); if (!payload.version) return toast('La versión es obligatoria', 'error'); if (!payload.categoria_id) return toast('La categoría es obligatoria', 'error'); let error; ({ error } = await api('guardar_producto', { id: id || null, ...payload })); if (error) return toast(errMsg(error), 'error'); toast(id ? 'Producto actualizado' : 'Producto creado'); closeModal('modalProducto'); await loadProductos(); fillSelectsCategorias(); }
 
 // ============================================================
 // VENTAS
 // ============================================================
-async function loadVentas() { const { data, error } = await sb.from('ventas').select('*, clientes(nombre, dni, celular), productos(nombre, version, costo_base), licencias!ventas_licencia_id_fkey(clave, correo, link_descarga, tipo)').order('fecha_venta', { ascending: false }); if (error) return toast('Error ventas: ' + error.message, 'error'); state.ventas = data; renderVentas(); }
+async function loadVentas() { const data = await obtener('ventas'); if (!data) return; state.ventas = data; renderVentas(); }
 function renderVentas() {
   const q = document.getElementById('filtroBusquedaVentas').value.toLowerCase().trim();
   const fTipo = document.getElementById('filtroTipo').value;
   const fEstado = document.getElementById('filtroEstado').value;
   let rows = state.ventas;
-  if (q) { rows = rows.filter(v => (v.clientes?.nombre || '').toLowerCase().includes(q) || (v.clientes?.dni || '').toLowerCase().includes(q) || (v.productos?.nombre || '').toLowerCase().includes(q)); }
+  if (q) { rows = rows.filter(v => numeroBoleta(v).toLowerCase().includes(q) || (v.clientes?.nombre || '').toLowerCase().includes(q) || (v.clientes?.dni || '').toLowerCase().includes(q) || (v.productos?.nombre || '').toLowerCase().includes(q)); }
   if (fTipo) rows = rows.filter(v => v.tipo_licencia === fTipo);
   if (fEstado) rows = rows.filter(v => (v.estado || 'Activa') === fEstado);
   
@@ -705,7 +807,7 @@ function renderVentas() {
     const lic = v.licencias;
     const licBadge = lic ? `<span class="badge ${lic.tipo === 'prueba' ? 'blue' : lic.tipo === 'pago' ? 'purple' : 'gray'}" title="${esc(lic.clave || lic.correo || lic.link_descarga || '')}">${lic.tipo === 'prueba' ? 'Prueba' : lic.tipo === 'pago' ? 'Pago' : 'Gratuita'}</span>` : '—';
     return `<tr>
-      <td>${fmtDate(v.fecha_venta)}</td>
+      <td>${fmtDate(v.fecha_venta)}<div style="font-size:11px;color:var(--muted);font-family:monospace">${esc(numeroBoleta(v))}</div></td>
       <td>${esc(v.clientes?.nombre || '—')}<div style="font-size:11px;color:var(--muted)">DNI ${esc(v.clientes?.dni||'—')}</div></td>
       <td>${esc(v.productos?.nombre || '—')} <div style="font-size:11px;color:var(--muted)">V${esc(v.version || '')}</div></td>
       <td style="font-weight:600">${fmtMoney(v.precio_venta)}</td>
@@ -846,16 +948,16 @@ async function saveVenta() {
   let error;
   if (id) {
     const nuevaLicId = document.getElementById('ventaNuevaLicencia') ? document.getElementById('ventaNuevaLicencia').value : null;
-    const { error: e } = await sb.rpc('actualizar_venta', { p_venta_id: id, p_licencia_id: nuevaLicId || null, ...payload });
+    const { error: e } = await api('actualizar_venta', { p_venta_id: id, p_licencia_id: nuevaLicId || null, ...payload });
     error = e;
     if (!error) toast('Venta actualizada');
   } else {
-    const { error: e } = await sb.rpc('crear_venta', { p_licencia_id: licenciaPreseleccionada, ...payload });
+    const { error: e } = await api('crear_venta', { p_licencia_id: licenciaPreseleccionada, ...payload });
     error = e;
     if (!error) toast('Venta registrada');
   }
   
-  if (error) return toast('Error: ' + error.message, 'error');
+  if (error) return toast(errMsg(error), 'error');
   
   delete document.getElementById('modalVenta').dataset.licenciaPreseleccionada;
   closeModal('modalVenta');
@@ -866,13 +968,13 @@ async function saveVenta() {
 }
 
 function openDevolucionModal(ventaId) { devolucionVentaId = ventaId; const v = state.ventas.find(x => x.id === ventaId); document.getElementById('devolucionMotivo').value = ''; document.getElementById('devolucionMonto').value = v ? v.precio_venta : 0; document.getElementById('devolucionReutilizar').checked = false; document.getElementById('devolucionInfo').textContent = v ? `Venta de ${v.productos?.nombre || 'producto'} Versión ${v.version || ''} a ${v.clientes?.nombre || 'cliente'} por ${fmtMoney(v.precio_venta)}` : ''; openModal('modalDevolucion'); }
-async function confirmarDevolucion() { const motivo = document.getElementById('devolucionMotivo').value.trim(); const monto = Number(document.getElementById('devolucionMonto').value) || 0; const reutilizar = document.getElementById('devolucionReutilizar').checked; if (!motivo) return toast('El motivo es obligatorio', 'error'); const { error } = await sb.rpc('devolver_venta', { p_venta_id: devolucionVentaId, p_motivo: motivo, p_monto: monto, p_reutilizar_licencia: reutilizar }); if (error) return toast('Error: ' + error.message, 'error'); toast('Venta marcada como devuelta'); closeModal('modalDevolucion'); await loadVentas(); await loadLicencias(); await loadProductos(); renderDashboard(); }
-async function eliminarVenta(ventaId) { if (!confirm('¿Eliminar esta venta de forma definitiva?\nLa licencia vinculada volverá a estar Disponible.')) return; const { error } = await sb.from('ventas').delete().eq('id', ventaId); if (error) return toast('Error: ' + error.message, 'error'); toast('Venta eliminada'); await loadVentas(); await loadLicencias(); await loadProductos(); renderDashboard(); }
+async function confirmarDevolucion() { const motivo = document.getElementById('devolucionMotivo').value.trim(); const monto = Number(document.getElementById('devolucionMonto').value) || 0; const reutilizar = document.getElementById('devolucionReutilizar').checked; if (!motivo) return toast('El motivo es obligatorio', 'error'); const { error } = await api('devolver_venta', { p_venta_id: devolucionVentaId, p_motivo: motivo, p_monto: monto, p_reutilizar_licencia: reutilizar }); if (error) return toast(errMsg(error), 'error'); toast('Venta marcada como devuelta'); closeModal('modalDevolucion'); await loadVentas(); await loadLicencias(); await loadProductos(); renderDashboard(); }
+async function eliminarVenta(ventaId) { if (!confirm('¿Eliminar esta venta de forma definitiva?\nLa licencia vinculada volverá a estar Disponible.')) return; const { error } = await api('eliminar_venta', { id: ventaId }); if (error) return toast(errMsg(error), 'error'); toast('Venta eliminada'); await loadVentas(); await loadLicencias(); await loadProductos(); renderDashboard(); }
 
 // ============================================================
 // LICENCIAS
 // ============================================================
-async function loadLicencias() { const { data, error } = await sb.from('licencias').select('*, clientes(nombre), productos(nombre, version)').order('fecha_creacion', { ascending: false }); if (error) return toast('Error licencias: ' + error.message, 'error'); state.licencias = data; renderLicencias(); }
+async function loadLicencias() { const data = await obtener('licencias'); if (!data) return; state.licencias = data; renderLicencias(); }
 function setTabLic(t) { tabLicActual = t; document.querySelectorAll('#tabsLic .tab').forEach(b => b.classList.toggle('active', b.dataset.filtro === t)); renderLicencias(); }
 function renderLicencias() {
   const f = document.getElementById('filtroLicEstado').value;
@@ -885,7 +987,7 @@ function renderLicencias() {
   document.getElementById('licenciasTbody').innerHTML = rows.map(l => {
     const tipo = l.tipo === 'prueba' ? '<span class="badge blue">Prueba</span>' : l.tipo === 'pago' ? '<span class="badge purple">Pago</span>' : '<span class="badge gray">Gratuita</span>';
     const estado = l.estado === 'Disponible' ? '<span class="badge green">Disponible</span>' : l.estado === 'En uso' ? '<span class="badge orange">En uso</span>' : l.estado === 'Vencida' ? '<span class="badge red">Vencida</span>' : '<span class="badge gray">Usada</span>';
-    const cred = [l.clave ? `<div style="font-family:monospace;font-size:12px">${esc(l.clave)}</div>` : '', l.correo ? `<div style="font-size:11px;color:#64748b">✉ ${esc(l.correo)}</div>` : '', l.link_descarga ? `<div style="font-size:11px;color:var(--brand);text-decoration:underline;cursor:pointer" onclick="window.open('${esc(l.link_descarga)}', '_blank')">🔗 Link de descarga</div>` : ''].filter(Boolean).join('') || '—';
+    const cred = [l.clave ? `<div style="font-family:monospace;font-size:12px">${esc(l.clave)}</div>` : '', l.correo ? `<div style="font-size:11px;color:#64748b">✉ ${esc(l.correo)}</div>` : '', l.link_descarga ? (safeUrl(l.link_descarga) ? `<div style="font-size:11px"><a href="${esc(safeUrl(l.link_descarga))}" target="_blank" rel="noopener noreferrer" style="color:var(--brand)">🔗 Link de descarga</a></div>` : `<div style="font-size:11px;color:var(--danger)">⚠ Link no válido</div>`) : ''].filter(Boolean).join('') || '—';
     const prodLabel = l.productos ? `${esc(l.productos.nombre)} <span class="ver">Versión ${esc(l.productos.version || '')}</span>` : '—';
     return `<tr><td>${cred}</td><td>${tipo}</td><td>${prodLabel}</td><td>${estado}</td><td>${esc(l.clientes?.nombre || '—')}</td><td>${l.fecha_expiracion ? fmtDate(l.fecha_expiracion) : '—'}</td><td class="actions">${l.estado === 'Disponible' ? `<button class="btn small ghost" onclick="asignarLicencia('${l.id}')">Asignar</button>` : ''}${l.estado !== 'Disponible' ? `<button class="btn small secondary" onclick="liberarLicencia('${l.id}')">Liberar</button>` : ''}<button class="btn small secondary" onclick="openLicenciaEdit('${l.id}')">Editar</button><button class="btn small danger" onclick="eliminarLicencia('${l.id}')">Eliminar</button></td></tr>`;
   }).join('') || '<tr><td colspan="7" class="empty">Sin licencias</td></tr>';
@@ -921,31 +1023,31 @@ function onNuevaLicProductoChange() { const pid = document.getElementById('nueva
 function onEditLicProductoChange() { const pid = document.getElementById('editLicProducto').value; document.getElementById('editLicCategoria').value = categoriaNombreDe(pid); }
 async function agregarLicencia() {
   const tipo = document.getElementById('nuevaLicTipo').value; const producto_id = document.getElementById('nuevaLicProducto').value; const clave = document.getElementById('nuevaLicClave').value.trim() || null; const correo = document.getElementById('nuevaLicCorreo').value.trim() || null; const password = document.getElementById('nuevaLicPass').value || null; const link = document.getElementById('nuevaLicLink').value.trim() || null; const exp = document.getElementById('nuevaLicExp').value || null; const notas = document.getElementById('nuevaLicNotas').value.trim() || null;
-  if (!producto_id) return toast('El producto es obligatorio', 'error'); if (!clave && !correo && !link) return toast('Debe haber al menos clave, correo o link', 'error'); if (clave && (clave.length < 20 || clave.length > 25)) return toast('La clave debe tener entre 20 y 25 caracteres', 'error');
+  if (!producto_id) return toast('El producto es obligatorio', 'error'); if (!clave && !correo && !link) return toast('Debe haber al menos clave, correo o link', 'error'); if (clave && (clave.length < 20 || clave.length > 25)) return toast('La clave debe tener entre 20 y 25 caracteres', 'error'); if (link && !safeUrl(link)) return toast('El link debe empezar con https://', 'error');
   const payload = { tipo, producto_id, clave, correo, password, link_descarga: link, estado: 'Disponible', fecha_expiracion: exp, notas };
-  const { error } = await sb.from('licencias').insert(payload);
-  if (error) { if (error.code === '23505') return toast('Esta clave ya está registrada para este producto', 'error'); return toast(error.message, 'error'); }
+  const { error } = await api('guardar_licencia', payload);
+  if (error) { if (error.code === '23505') return toast('Esta clave ya está registrada para este producto', 'error'); return toast(errMsg(error), 'error'); }
   toast('Licencia agregada al pool');
   document.getElementById('nuevaLicClave').value = ''; document.getElementById('nuevaLicCorreo').value = ''; document.getElementById('nuevaLicPass').value = ''; document.getElementById('nuevaLicLink').value = ''; document.getElementById('nuevaLicExp').value = ''; document.getElementById('nuevaLicNotas').value = ''; document.getElementById('nuevaLicProducto').value = ''; document.getElementById('nuevaLicCategoria').value = ''; document.getElementById('licCont').textContent = '0 / 25';
   toggleLicForm(true); await loadLicencias(); await loadProductos(); renderDashboard();
 }
-async function liberarLicencia(licId) { if (!confirm('¿Liberar esta licencia? Volverá a Disponible y se desvinculará del cliente.')) return; const { error } = await sb.rpc('liberar_licencia', { p_licencia_id: licId, p_reutilizar: true }); if (error) return toast(error.message, 'error'); toast('Licencia liberada'); await loadLicencias(); await loadProductos(); renderDashboard(); }
+async function liberarLicencia(licId) { if (!confirm('¿Liberar esta licencia? Volverá a Disponible y se desvinculará del cliente.')) return; const { error } = await api('liberar_licencia', { p_licencia_id: licId, p_reutilizar: true }); if (error) return toast(errMsg(error), 'error'); toast('Licencia liberada'); await loadLicencias(); await loadProductos(); renderDashboard(); }
 async function eliminarLicencia(licId) { 
   if (!confirm('¿Eliminar esta licencia del pool?')) return; 
-  const { error } = await sb.from('licencias').delete().eq('id', licId); 
-  if (error) return toast('Error: ' + error.message, 'error'); 
+  const { error } = await api('eliminar_licencia', { id: licId }); 
+  if (error) return toast(errMsg(error), 'error'); 
   toast('Licencia eliminada'); 
   await loadLicencias(); await loadProductos(); renderDashboard(); 
 }
 function openLicenciaEdit(licId) { const l = state.licencias.find(x => x.id === licId); if (!l) return; document.getElementById('editLicId').value = l.id; document.getElementById('editLicTipo').value = l.tipo; document.getElementById('editLicEstado').value = l.estado; document.getElementById('editLicProducto').value = l.producto_id || ''; document.getElementById('editLicCategoria').value = categoriaNombreDe(l.producto_id); document.getElementById('editLicExp').value = l.fecha_expiracion || ''; document.getElementById('editLicClave').value = l.clave || ''; document.getElementById('editLicCorreo').value = l.correo || ''; document.getElementById('editLicPass').value = l.password || ''; document.getElementById('editLicLink').value = l.link_descarga || ''; document.getElementById('editLicNotas').value = l.notas || ''; openModal('modalLicenciaEdit'); }
-async function saveLicenciaEdit() { const id = document.getElementById('editLicId').value; const producto_id = document.getElementById('editLicProducto').value; const clave = document.getElementById('editLicClave').value.trim() || null; if (!producto_id) return toast('El producto es obligatorio', 'error'); if (clave && (clave.length < 20 || clave.length > 25)) return toast('La clave debe tener entre 20 y 25 caracteres', 'error'); const payload = { tipo: document.getElementById('editLicTipo').value, estado: document.getElementById('editLicEstado').value, producto_id, fecha_expiracion: document.getElementById('editLicExp').value || null, clave, correo: document.getElementById('editLicCorreo').value.trim() || null, password: document.getElementById('editLicPass').value || null, link_descarga: document.getElementById('editLicLink').value.trim() || null, notas: document.getElementById('editLicNotas').value.trim() || null }; if (!payload.clave && !payload.correo && !payload.link_descarga) return toast('Debe haber al menos clave, correo o link', 'error'); const { error } = await sb.from('licencias').update(payload).eq('id', id); if (error) { if (error.code === '23505') return toast('Esta clave ya está registrada para este producto', 'error'); return toast(error.message, 'error'); } toast('Licencia actualizada'); closeModal('modalLicenciaEdit'); await loadLicencias(); await loadProductos(); }
+async function saveLicenciaEdit() { const id = document.getElementById('editLicId').value; const producto_id = document.getElementById('editLicProducto').value; const clave = document.getElementById('editLicClave').value.trim() || null; if (!producto_id) return toast('El producto es obligatorio', 'error'); if (clave && (clave.length < 20 || clave.length > 25)) return toast('La clave debe tener entre 20 y 25 caracteres', 'error'); const payload = { tipo: document.getElementById('editLicTipo').value, estado: document.getElementById('editLicEstado').value, producto_id, fecha_expiracion: document.getElementById('editLicExp').value || null, clave, correo: document.getElementById('editLicCorreo').value.trim() || null, password: document.getElementById('editLicPass').value || null, link_descarga: document.getElementById('editLicLink').value.trim() || null, notas: document.getElementById('editLicNotas').value.trim() || null }; if (!payload.clave && !payload.correo && !payload.link_descarga) return toast('Debe haber al menos clave, correo o link', 'error'); if (payload.link_descarga && !safeUrl(payload.link_descarga)) return toast('El link debe empezar con https://', 'error'); const { error } = await api('guardar_licencia', { id, ...payload }); if (error) { if (error.code === '23505') return toast('Esta clave ya está registrada para este producto', 'error'); return toast(errMsg(error), 'error'); } toast('Licencia actualizada'); closeModal('modalLicenciaEdit'); await loadLicencias(); await loadProductos(); }
 
 // ============================================================
 // BOLETA Y QR
 // ============================================================
 function verBoleta(ventaId) {
   const v = state.ventas.find(x => x.id === ventaId); if (!v) return toast('Venta no encontrada', 'error');
-  const correlativo = nextCorrelativo(); boletaActual = { venta: v, correlativo };
+  const correlativo = numeroBoleta(v); boletaActual = { venta: v, correlativo };
   const lineas = [];
   
   if (v.clientes?.dni) lineas.push(`<div class="boleta-row"><span class="k">DNI:</span><span class="v">${esc(v.clientes.dni)}</span></div>`);
@@ -964,7 +1066,7 @@ function verBoleta(ventaId) {
   if (v.fecha_caducidad) lineas.push(`<div class="boleta-row"><span class="k">Caduca:</span><span class="v">${fmtDate(v.fecha_caducidad)}</span></div>`);
   if (v.descripcion) lineas.push(`<div class="boleta-row"><span class="k">Descripción:</span><span class="v">${esc(v.descripcion)}</span></div>`);
 
-  const urlBoleta = `https://calin1357.github.io/Silicon-Ventas/boleta.html?id=${v.id}&corr=${correlativo}`;
+  const urlBoleta = `${BOLETA_URL}?id=${encodeURIComponent(v.id)}`;
 
   document.getElementById('boletaRender').innerHTML = `
     <div class="boleta-head">
@@ -979,7 +1081,7 @@ function verBoleta(ventaId) {
     
     <div style="text-align: center; margin-top: 16px;">
         <div id="qr-boleta" style="display: inline-block; padding: 5px; background: #fff; border: 1px solid #e2e8f0; border-radius: 8px;"></div>
-        <p style="font-size: 11px; color: #777; margin-top: 4px;">Escanee para ver su boleta digital</p>
+        <p style="font-size: 11px; color: #777; margin-top: 4px;">Escanee y valide con su DNI y los 4 últimos dígitos de su celular</p>
     </div>
 
     <div class="boleta-foot">
